@@ -47,7 +47,7 @@ function waitForEnter(prompt) {
     timezoneId: 'Asia/Tokyo',
   });
   const page = await context.newPage();
-  await page.goto(`https://${SPACE}/login`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`https://${SPACE}/LoginDisplay.action`, { waitUntil: 'domcontentloaded' });
 
   console.log('\nブラウザで Backlog に手動ログインしてください（2FA も通過）。');
   console.log('ダッシュボードまで進んだら、このターミナルで Enter を押してください。');

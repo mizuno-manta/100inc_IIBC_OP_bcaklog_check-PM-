@@ -95,7 +95,10 @@ async function ensureLoggedIn(page) {
   }
 
   // 2FA が無効な場合のみ通る、ベストエフォートのフォームログイン。
-  await page.goto(`https://${SPACE}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(`https://${SPACE}/LoginDisplay.action`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 60000,
+  });
   await page.locator(SELECTORS.loginUserId).first().fill(BACKLOG_EMAIL);
   await page.locator(SELECTORS.loginPassword).first().fill(BACKLOG_PASSWORD);
   await Promise.all([
