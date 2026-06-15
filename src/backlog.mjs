@@ -29,9 +29,12 @@ try {
 
 // ── 画面操作で参照するセレクタ / URL（実画面で要確定）────────────────────
 const SELECTORS = {
-  loginUserId: '#userId, input[name="userId"], input[type="email"], input[name="mailAddress"]',
-  loginPassword: 'input[type="password"], #password, input[name="password"]',
-  loginSubmit: '#login, button[type="submit"], input[type="submit"]',
+  // IIBC ログイン画面（iibc.backlog.jp）の実 DOM で確定。
+  // 同一ページに「ヌーラボアカウントでログイン」ボタン（#NulabAccountAuthentication_submit）が
+  // 併存するため、Backlog フォーム（#Login）にスコープを限定して SSO 側の誤クリックを防ぐ。
+  loginUserId: '#Login #userId, #userId, input[name="userId"], input[type="email"], input[name="mailAddress"]',
+  loginPassword: '#Login #password, #password, input[name="password"], input[type="password"]',
+  loginSubmit: '#Login #submit, #Login input[type="submit"], #submit',
   // 課題一覧ページの 1 課題行と各項目（Backlog の一覧 DOM に合わせて確定する）
   issueRow: '.issue-list__item, tr.issuesList__row, [data-issue-key]',
 };
@@ -95,7 +98,11 @@ async function ensureLoggedIn(page) {
   }
 
   // 2FA が無効な場合のみ通る、ベストエフォートのフォームログイン。
-  await page.goto(`https://${SPACE}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  // /dashboard へのアクセスで既にログインフォームへ着地済みなら再遷移しない
+  // （/login が別レイアウトへ飛ぶ事故を避ける）。フォームが無い時のみ /login を開く。
+  if (!hasForm) {
+    await page.goto(`https://${SPACE}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  }
   await page.locator(SELECTORS.loginUserId).first().fill(BACKLOG_EMAIL);
   await page.locator(SELECTORS.loginPassword).first().fill(BACKLOG_PASSWORD);
   await Promise.all([
