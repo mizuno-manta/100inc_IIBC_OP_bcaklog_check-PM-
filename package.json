@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "IIBC Backlog 夕方残タスクチェック（平日 16:00 JST）",
+  "description": "IIBC Backlog 夕方残タスクチェック（平日 16:00 JST / 画面操作）",
   "scripts": {
     "check": "node src/evening-check.mjs",
     "dry-run": "node src/evening-check.mjs --dry-run",
@@ -11,5 +11,8 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "playwright": "^1.56.1"
   }
 }

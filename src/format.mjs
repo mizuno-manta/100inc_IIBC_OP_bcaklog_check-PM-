@@ -15,7 +15,7 @@ function formatDueDate(iso) {
 }
 
 function issueBlock(issue, space) {
-  const url = `https://${space}/view/${issue.issueKey}`;
+  const url = issue.url || `https://${space}/view/${issue.issueKey}`;
   const assignee = issue.assignee?.name || '（未設定）';
   const status = issue.status?.name || '';
   const type = issue.issueType?.name || '';
