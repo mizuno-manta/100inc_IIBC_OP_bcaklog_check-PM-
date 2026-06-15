@@ -20,6 +20,7 @@ import {
   BACKLOG_EMAIL,
   BACKLOG_PASSWORD,
   BACKLOG_STORAGE_STATE,
+  BACKLOG_LOGIN_METHOD,
   CHROMIUM_EXECUTABLE,
   HEADLESS,
   IGNORE_HTTPS_ERRORS,
@@ -44,9 +45,20 @@ const SELECTORS = {
   // ネイティブフォームのログインボタン。Nulab SSO ボタン(#NulabAccountAuthentication_submit)
   // を誤って押さないよう form#Login 内の submit に限定する。
   loginSubmit: 'form#Login input[type="submit"], #submit',
+  // Nulab アカウント(SSO)ログインのボタン（LoginDisplay.action 上で確認済み）。
+  nulabButton: '#NulabAccountAuthentication_submit',
+  // apps.nulab.com サインイン画面の入力欄（※egress 許可後に実画面で要確定）。
+  // 複数候補をフォールバックで指定する。Nulab はメール→次へ→パスワードの
+  // 2 段階の場合があるため、ensureLoggedIn 側でも分岐する。
+  nulabEmail: 'input[name="email"], input[type="email"], #email, input[name="username"], input[name="userId"]',
+  nulabPassword: 'input[name="password"], input[type="password"], #password',
+  nulabNext: 'button[type="submit"], input[type="submit"], button[name="commit"]',
+  nulabSubmit: 'button[type="submit"], input[type="submit"], button[name="commit"]',
   // 課題一覧ページの 1 課題行と各項目（※要ログイン環境で実 DOM に合わせて確定する）。
   issueRow: '.issue-list__item, tr.issuesList__row, [data-issue-key]',
 };
+// Nulab サインインの URL 判定（apps.nulab.com / *.nulab.com / *.nulab.io）。
+const NULAB_HOST_RE = /nulab\.com|nulab\.io|apps\.nulab/i;
 // 課題一覧ページ URL（プロジェクトキーごと）。期日での絞り込みは画面側フィルタに依存。
 function issueListUrl(projectKey) {
   if (process.env.BACKLOG_ISSUE_LIST_URL_TEMPLATE) {
@@ -78,39 +90,19 @@ async function newContext(browser) {
   return browser.newContext(opts);
 }
 
-// ログイン画面を操作して認証する（storageState 指定時は不要）。
-// 認証を確認する。Backlog は 2FA / Nulab アカウント（SSO）を使うため、
-// 通常は事前に保存した storageState（ログイン後 Cookie）を再利用する。
-async function ensureLoggedIn(page) {
-  await page.goto(`https://${SPACE}/dashboard`, {
-    waitUntil: 'domcontentloaded',
-    timeout: 60000,
-  });
-  // 未認証時は Nulab 認証ハンドラ経由で /LoginDisplay.action へ遷移する。
-  const onLogin = /LoginDisplay|\/login|NulabAccount|nulab\.com|apps\.nulab/i.test(page.url());
+// 認証済みかどうか（ログイン画面でもフォームでもない）を判定する。
+async function isAuthenticated(page) {
+  const onLogin =
+    /LoginDisplay|\/login|NulabAccount/i.test(page.url()) || NULAB_HOST_RE.test(page.url());
   const hasForm = (await page.locator(SELECTORS.loginPassword).count()) > 0;
+  return !onLogin && !hasForm;
+}
 
-  // 認証済み（ログイン画面でもフォームでもない）ならそのまま続行。
-  if (!onLogin && !hasForm) return;
-
-  // storageState 利用時に未認証 = セッション失効。再取得を促す。
-  if (BACKLOG_STORAGE_STATE) {
-    throw new Error(
-      '保存セッション（storageState）が失効しています。`node src/save-session.mjs` で再取得してください。',
-    );
-  }
-
-  // フォームログインには ID / パスワードが必要。
-  if (!BACKLOG_EMAIL || !BACKLOG_PASSWORD) {
-    throw new Error(
-      'Backlog が未認証です。BACKLOG_EMAIL / BACKLOG_PASSWORD を設定するか、'
-        + '2FA / Nulab アカウント環境では BACKLOG_STORAGE_STATE（保存 Cookie）を設定してください。',
-    );
-  }
-
-  // ネイティブフォームでログインする。/dashboard から既に LoginDisplay.action へ
-  // 遷移しフォームが描画済みのことが多い。見当たらない場合のみ明示的に遷移する。
-  if (!hasForm) {
+// Backlog ネイティブフォーム（LoginDisplay.action）でログインする。
+async function loginWithForm(page) {
+  // /dashboard から既に LoginDisplay.action へ遷移しフォームが描画済みのことが多い。
+  // 見当たらない場合のみ明示的に遷移する。
+  if ((await page.locator(SELECTORS.loginPassword).count()) === 0) {
     await page.goto(LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
   }
   await page.locator(SELECTORS.loginUserId).first().fill(BACKLOG_EMAIL);
@@ -119,13 +111,84 @@ async function ensureLoggedIn(page) {
     page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => {}),
     page.locator(SELECTORS.loginSubmit).first().click(),
   ]);
+}
 
-  // ログイン後もログイン画面/フォームが残る場合は失敗（資格情報誤り or 2FA）。
-  const stillLogin = /LoginDisplay|\/login|NulabAccount|nulab/i.test(page.url());
-  const formRemains = (await page.locator(SELECTORS.loginPassword).count()) > 0;
-  if (stillLogin || formRemains) {
+// Nulab アカウント（SSO / apps.nulab.com）でログインする。
+// ※ apps.nulab.com の入力欄セレクタは egress 許可後に実画面で要確定。
+//   メール → 次へ → パスワードの 2 段階にも、単一フォームにも対応する。
+async function loginWithNulab(page) {
+  // LoginDisplay.action 上の Nulab ボタンを押下し、apps.nulab.com へ遷移する。
+  const nulabBtn = page.locator(SELECTORS.nulabButton);
+  if ((await nulabBtn.count()) > 0) {
+    await Promise.all([
+      page.waitForURL(NULAB_HOST_RE, { timeout: 60000 }).catch(() => {}),
+      nulabBtn.first().click(),
+    ]);
+  }
+  await page.waitForLoadState('domcontentloaded', { timeout: 60000 }).catch(() => {});
+
+  // メールアドレス入力 → （必要なら）次へ。
+  const email = page.locator(SELECTORS.nulabEmail).first();
+  await email.waitFor({ state: 'visible', timeout: 30000 });
+  await email.fill(BACKLOG_EMAIL);
+
+  // 単一フォーム（パスワード欄が同画面にある）か、2 段階かを判定。
+  let pw = page.locator(SELECTORS.nulabPassword);
+  if ((await pw.count()) === 0) {
+    await page.locator(SELECTORS.nulabNext).first().click();
+    await page.waitForLoadState('domcontentloaded', { timeout: 60000 }).catch(() => {});
+    pw = page.locator(SELECTORS.nulabPassword);
+  }
+  await pw.first().waitFor({ state: 'visible', timeout: 30000 });
+  await pw.first().fill(BACKLOG_PASSWORD);
+
+  // サインインを送信し、Backlog（SPACE）へ戻るのを待つ。
+  await Promise.all([
+    page.waitForURL(new RegExp(SPACE.replace(/\./g, '\\.')), { timeout: 60000 }).catch(() => {}),
+    page.locator(SELECTORS.nulabSubmit).first().click(),
+  ]);
+  await page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => {});
+}
+
+// ログイン画面を操作して認証する（storageState 指定時は基本不要）。
+// IIBC は Nulab アカウント認証（apps.nulab.com）のため、既定は Nulab 経路。
+async function ensureLoggedIn(page) {
+  await page.goto(`https://${SPACE}/dashboard`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 60000,
+  });
+
+  // 認証済みならそのまま続行。
+  if (await isAuthenticated(page)) return;
+
+  // storageState 利用時に未認証 = セッション失効。再取得を促す。
+  if (BACKLOG_STORAGE_STATE) {
     throw new Error(
-      'フォームログインに失敗しました。資格情報の誤り、または 2FA が有効な可能性があります。'
+      '保存セッション（storageState）が失効しています。`node src/save-session.mjs` で再取得してください。',
+    );
+  }
+
+  // 自動ログインには ID / パスワードが必要。
+  if (!BACKLOG_EMAIL || !BACKLOG_PASSWORD) {
+    throw new Error(
+      'Backlog が未認証です。BACKLOG_EMAIL / BACKLOG_PASSWORD を設定するか、'
+        + '2FA 有効環境では BACKLOG_STORAGE_STATE（保存 Cookie）を設定してください。',
+    );
+  }
+
+  // ログイン方式の分岐（既定: Nulab SSO）。
+  if (BACKLOG_LOGIN_METHOD === 'form') {
+    await loginWithForm(page);
+  } else {
+    // 'nulab' / 'auto'
+    await loginWithNulab(page);
+  }
+
+  // ログイン後も未認証（画面/フォームが残る）なら失敗。2FA の可能性が高い。
+  if (!(await isAuthenticated(page))) {
+    throw new Error(
+      `ログインに失敗しました（method=${BACKLOG_LOGIN_METHOD}, url=${page.url()}）。`
+        + '資格情報の誤り、または 2FA が有効な可能性があります。'
         + 'その場合は BACKLOG_STORAGE_STATE を利用してください。',
     );
   }

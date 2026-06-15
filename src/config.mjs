@@ -26,6 +26,11 @@ export const BACKLOG_PASSWORD = process.env.BACKLOG_PASSWORD || '';
 // 事前にログイン済みの Cookie を保存した Playwright storageState JSON のパス（任意）。
 export const BACKLOG_STORAGE_STATE = process.env.BACKLOG_STORAGE_STATE || '';
 
+// ログイン方式: 'nulab'（Nulab アカウント/SSO・apps.nulab.com で入力）/ 'form'
+// （Backlog ネイティブフォーム・LoginDisplay.action で入力）/ 'auto'（既定: nulab を試す）。
+// IIBC は Nulab アカウント認証のため既定を 'nulab' とする。
+export const BACKLOG_LOGIN_METHOD = (process.env.BACKLOG_LOGIN_METHOD || 'nulab').toLowerCase();
+
 // ── ブラウザ ──
 // プリインストール済み Chromium（Playwright）。未指定なら Playwright の既定を使用。
 export const CHROMIUM_EXECUTABLE = process.env.CHROMIUM_EXECUTABLE || '';
