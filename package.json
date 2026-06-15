@@ -1,0 +1,15 @@
+{
+  "name": "iibc-backlog-evening-check",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "IIBC Backlog 夕方残タスクチェック（平日 16:00 JST）",
+  "scripts": {
+    "check": "node src/evening-check.mjs",
+    "dry-run": "node src/evening-check.mjs --dry-run",
+    "demo": "node src/evening-check.mjs --demo"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
