@@ -2,3 +2,7 @@ node_modules/
 .env
 .env.local
 *.log
+
+# Backlog ログインセッション（Cookie / 機密。絶対にコミットしない）
+backlog-state.json
+*.storage-state.json

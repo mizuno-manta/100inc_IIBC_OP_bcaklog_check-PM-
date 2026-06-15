@@ -67,24 +67,45 @@ async function newContext(browser) {
 }
 
 // ログイン画面を操作して認証する（storageState 指定時は不要）。
-async function login(page) {
-  await page.goto(`https://${SPACE}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  // すでにログイン済み（storageState 利用時）はフォームが出ない場合がある。
-  const hasForm = await page.locator(SELECTORS.loginPassword).count();
-  if (!hasForm) return;
+// 認証を確認する。Backlog は 2FA / Nulab アカウント（SSO）を使うため、
+// 通常は事前に保存した storageState（ログイン後 Cookie）を再利用する。
+async function ensureLoggedIn(page) {
+  await page.goto(`https://${SPACE}/dashboard`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 60000,
+  });
+  const onLogin = /\/login|nulab\.com|apps\.nulab/i.test(page.url());
+  const hasForm = (await page.locator(SELECTORS.loginPassword).count()) > 0;
 
-  if (!BACKLOG_EMAIL || !BACKLOG_PASSWORD) {
-    throw new Error('BACKLOG_EMAIL / BACKLOG_PASSWORD が未設定です（画面ログインに必要）。');
+  // 認証済み（ログイン画面でもフォームでもない）ならそのまま続行。
+  if (!onLogin && !hasForm) return;
+
+  // storageState 利用時に未認証 = セッション失効。再取得を促す。
+  if (BACKLOG_STORAGE_STATE) {
+    throw new Error(
+      '保存セッション（storageState）が失効しています。`node src/save-session.mjs` で再取得してください。',
+    );
   }
+
+  // 2FA / SSO 環境ではフォーム自動ログインは不可。storageState 方式を案内。
+  if (!BACKLOG_EMAIL || !BACKLOG_PASSWORD) {
+    throw new Error(
+      'Backlog が未認証です。2FA / Nulab アカウント環境では BACKLOG_STORAGE_STATE（保存 Cookie）を設定してください。',
+    );
+  }
+
+  // 2FA が無効な場合のみ通る、ベストエフォートのフォームログイン。
+  await page.goto(`https://${SPACE}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.locator(SELECTORS.loginUserId).first().fill(BACKLOG_EMAIL);
   await page.locator(SELECTORS.loginPassword).first().fill(BACKLOG_PASSWORD);
   await Promise.all([
     page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => {}),
     page.locator(SELECTORS.loginSubmit).first().click(),
   ]);
-  // ログイン後のページに到達したことを軽く確認。
-  if (/\/login/.test(page.url())) {
-    throw new Error('ログインに失敗した可能性があります（/login のまま）。認証情報や 2FA をご確認ください。');
+  if (/\/login|nulab/i.test(page.url())) {
+    throw new Error(
+      'フォームログインに失敗しました。2FA / SSO の可能性が高いため BACKLOG_STORAGE_STATE を利用してください。',
+    );
   }
 }
 
@@ -142,7 +163,7 @@ export async function fetchIssues(projectKeys) {
     const context = await newContext(browser);
     const page = await context.newPage();
     try {
-      await login(page);
+      await ensureLoggedIn(page);
     } catch (e) {
       await dumpForDebug(page, 'login');
       throw e;

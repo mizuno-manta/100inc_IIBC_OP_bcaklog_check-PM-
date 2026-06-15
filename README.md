@@ -58,8 +58,14 @@
    未追加だと `403 host_not_allowed` で到達できません。
    - `iibc.backlog.jp`（Backlog 画面取得）
    - `hooks.slack.com`（Slack Incoming Webhook 送信を使う場合）
-2. **Backlog ログイン情報**（`BACKLOG_EMAIL` / `BACKLOG_PASSWORD`）を環境変数に設定。
-   2FA 等でフォームログインできない場合は `BACKLOG_STORAGE_STATE`（保存済み Cookie）を使用。
+2. **Backlog ログインセッション**を設定。IIBC Backlog は **2段階認証 / Nulab アカウント（SSO）** のため、
+   メール＋パスワードのフォーム自動入力は使わず、**保存済みセッション（`BACKLOG_STORAGE_STATE`）** を利用する。
+   - 取得方法（画面のあるローカル環境で一度だけ実行）:
+     ```bash
+     HEADLESS=false npm run save-session   # ブラウザで手動ログイン → Enter で保存
+     ```
+   - 生成された `backlog-state.json` をクラウド環境へ渡し、`BACKLOG_STORAGE_STATE` にパスを設定。
+   - セッション Cookie には有効期限があるため、失効したら取り直す（`save-session` を再実行）。
 3. **Slack Webhook URL**（`SLACK_WEBHOOK_URL`）を設定（Webhook 方式の場合）。
 4. ブラウザ（Chromium）はこの環境にプリインストール済み（`PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`）。
 
