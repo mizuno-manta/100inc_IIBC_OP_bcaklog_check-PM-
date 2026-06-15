@@ -34,8 +34,19 @@ Genspark から移設した通知処理。朝アラート（9:30）の夕方版�
 - `src/format.mjs` … Slack メッセージ整形
 - `src/config.mjs` … 設定値（環境変数で上書き）
 
-## 未確定（実画面到達後に確定）
+## 実画面で確定済み（egress 反映後）
 
-- `src/backlog.mjs` の `SELECTORS`（ログインフォーム・課題行）と課題一覧 URL。
-  egress 許可後に dry-run を実行し、失敗時ダンプ（`/tmp/backlog-*.png|.html`）を見て調整する。
-- IIBC Backlog が Nulab Account（SSO）/2FA を使う場合、フォームログインではなく `BACKLOG_STORAGE_STATE` 方式に切り替える。
+- ログイン画面は `/login`（**404**）ではなく **`/LoginDisplay.action`**。未認証で
+  `/dashboard` を開くと Nulab 認証ハンドラ経由でここへ遷移する（実ブラウザでも到達確認済み）。
+- 同画面に **2 つのログイン手段が併存**:
+  - ネイティブのフォームログイン: `#userId` / `#password` / `#submit`（POST `/Login.action`）
+  - Nulab アカウント（SSO）ログイン: `#NulabAccountAuthentication_submit`
+  → フォームログインも利用可能（`BACKLOG_EMAIL` / `BACKLOG_PASSWORD`）。ただしアカウントに
+  2FA が有効な場合はフォーム後に追加認証が入るため `BACKLOG_STORAGE_STATE`（保存 Cookie）が確実。
+
+## 未確定（要・認証情報）
+
+- 課題一覧ページ（`/find/{key}`）の DOM と課題行 `SELECTORS.issueRow`・各項目の取得。
+  ログインが必要なため、`BACKLOG_EMAIL`/`BACKLOG_PASSWORD` か `BACKLOG_STORAGE_STATE` を
+  設定して `node src/evening-check.mjs --dry-run` を実行 → 失敗時ダンプ
+  （`/tmp/backlog-*.png|.html`）を見て確定する。

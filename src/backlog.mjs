@@ -5,7 +5,14 @@
 //
 // ※ 注意: この環境のネットワーク egress 許可リストに `iibc.backlog.jp` を
 //   追加しないと到達できない（追加前は 403 host_not_allowed）。
-//   到達可能になった後、実画面の DOM に合わせて下記 SELECTORS / URL を確定する。
+//
+// 実画面での確認結果（egress 反映後）:
+//   - ログイン画面は `/login`（404）ではなく `/LoginDisplay.action`。
+//     未認証で `/dashboard` を開くと Nulab 認証ハンドラ経由でここへ遷移する。
+//   - 同画面には「ネイティブのフォームログイン（#userId / #password / #submit、
+//     POST /Login.action）」と「Nulab アカウント(SSO)ログイン
+//     (#NulabAccountAuthentication_submit)」が併存。フォームログインも利用可能。
+//   - 課題一覧ページの DOM（issueRow 配下）は要ログイン環境で未確定。
 
 import { createRequire } from 'node:module';
 import {
@@ -27,12 +34,17 @@ try {
   ({ chromium } = require('/opt/node22/lib/node_modules/playwright'));
 }
 
-// ── 画面操作で参照するセレクタ / URL（実画面で要確定）────────────────────
+// ── 画面操作で参照するセレクタ / URL ──────────────────────────────────────
+// Backlog ネイティブのログイン画面（/login は 404。実画面は /LoginDisplay.action）。
+const LOGIN_URL = `https://${SPACE}/LoginDisplay.action`;
 const SELECTORS = {
-  loginUserId: '#userId, input[name="userId"], input[type="email"], input[name="mailAddress"]',
-  loginPassword: 'input[type="password"], #password, input[name="password"]',
-  loginSubmit: '#login, button[type="submit"], input[type="submit"]',
-  // 課題一覧ページの 1 課題行と各項目（Backlog の一覧 DOM に合わせて確定する）
+  // ログインフォーム（/LoginDisplay.action の実画面で確認済み）。
+  loginUserId: '#userId, input[name="userId"]',
+  loginPassword: '#password, input[name="password"]',
+  // ネイティブフォームのログインボタン。Nulab SSO ボタン(#NulabAccountAuthentication_submit)
+  // を誤って押さないよう form#Login 内の submit に限定する。
+  loginSubmit: 'form#Login input[type="submit"], #submit',
+  // 課題一覧ページの 1 課題行と各項目（※要ログイン環境で実 DOM に合わせて確定する）。
   issueRow: '.issue-list__item, tr.issuesList__row, [data-issue-key]',
 };
 // 課題一覧ページ URL（プロジェクトキーごと）。期日での絞り込みは画面側フィルタに依存。
@@ -74,7 +86,8 @@ async function ensureLoggedIn(page) {
     waitUntil: 'domcontentloaded',
     timeout: 60000,
   });
-  const onLogin = /\/login|nulab\.com|apps\.nulab/i.test(page.url());
+  // 未認証時は Nulab 認証ハンドラ経由で /LoginDisplay.action へ遷移する。
+  const onLogin = /LoginDisplay|\/login|NulabAccount|nulab\.com|apps\.nulab/i.test(page.url());
   const hasForm = (await page.locator(SELECTORS.loginPassword).count()) > 0;
 
   // 認証済み（ログイン画面でもフォームでもない）ならそのまま続行。
@@ -87,24 +100,33 @@ async function ensureLoggedIn(page) {
     );
   }
 
-  // 2FA / SSO 環境ではフォーム自動ログインは不可。storageState 方式を案内。
+  // フォームログインには ID / パスワードが必要。
   if (!BACKLOG_EMAIL || !BACKLOG_PASSWORD) {
     throw new Error(
-      'Backlog が未認証です。2FA / Nulab アカウント環境では BACKLOG_STORAGE_STATE（保存 Cookie）を設定してください。',
+      'Backlog が未認証です。BACKLOG_EMAIL / BACKLOG_PASSWORD を設定するか、'
+        + '2FA / Nulab アカウント環境では BACKLOG_STORAGE_STATE（保存 Cookie）を設定してください。',
     );
   }
 
-  // 2FA が無効な場合のみ通る、ベストエフォートのフォームログイン。
-  await page.goto(`https://${SPACE}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  // ネイティブフォームでログインする。/dashboard から既に LoginDisplay.action へ
+  // 遷移しフォームが描画済みのことが多い。見当たらない場合のみ明示的に遷移する。
+  if (!hasForm) {
+    await page.goto(LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  }
   await page.locator(SELECTORS.loginUserId).first().fill(BACKLOG_EMAIL);
   await page.locator(SELECTORS.loginPassword).first().fill(BACKLOG_PASSWORD);
   await Promise.all([
     page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => {}),
     page.locator(SELECTORS.loginSubmit).first().click(),
   ]);
-  if (/\/login|nulab/i.test(page.url())) {
+
+  // ログイン後もログイン画面/フォームが残る場合は失敗（資格情報誤り or 2FA）。
+  const stillLogin = /LoginDisplay|\/login|NulabAccount|nulab/i.test(page.url());
+  const formRemains = (await page.locator(SELECTORS.loginPassword).count()) > 0;
+  if (stillLogin || formRemains) {
     throw new Error(
-      'フォームログインに失敗しました。2FA / SSO の可能性が高いため BACKLOG_STORAGE_STATE を利用してください。',
+      'フォームログインに失敗しました。資格情報の誤り、または 2FA が有効な可能性があります。'
+        + 'その場合は BACKLOG_STORAGE_STATE を利用してください。',
     );
   }
 }
